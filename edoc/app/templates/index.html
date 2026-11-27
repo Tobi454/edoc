@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>edoc — Document Digitizer & Auto-Grouper</title>
+
+<style>
+  :root {
+    --primary: #2563eb;
+    --bg: #f5f6fa;
+    --card: #ffffff;
+    --border: #e2e5ec;
+    --text: #1f2430;
+    --muted: #6b7280;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  header {
+    padding: 24px 32px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+  }
+
+  header h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; color: var(--muted); font-size: 14px; }
+
+  main {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 24px;
+    padding: 24px 32px;
+  }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+  }
+
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+  }
+
+  h2 {
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 0;
+  }
+
+  #page-count { font-weight: 400; color: var(--muted); font-size: 13px; }
+
+  #tray {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-height: 90px;
+    padding: 10px;
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    margin-bottom: 16px;
+  }
+
+  #tray img {
+    width: 70px;
+    height: 90px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .btn {
+    background: #fff;
+    border: 1px solid var(--border);
+    padding: 10px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .btn.primary {
+    background: var(--primary);
+    color: #fff;
+    border-color: var(--primary);
+  }
+
+  .btn.small {
+    padding: 4px 10px;
+    font-size: 12px;
+    margin-left: 6px;
+  }
+
+  #status {
+    font-size: 13px;
+    color: var(--muted);
+    min-height: 18px;
+  }
+
+  .folder-card {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+  }
+
+  .folder-card h3 {
+    margin: 0 0 8px;
+    font-size: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .folder-card ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+  }
+
+  .folder-card li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .folder-card a {
+    color: var(--primary);
+    text-decoration: none;
+    font-size: 12px;
+    margin-left: 10px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>edoc</h1>
+  <p>Upload pages for one document, then save. Similar documents group themselves automatically.</p>
+</header>
+
+<main>
+  <section id="capture-panel">
+    <h2>Current Document Batch <span id="page-count">(0 pages)</span></h2>
+
+    <div id="tray"></div>
+
+    <div class="controls">
+      <label class="btn primary">
+        Take Photo
+        <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
+      </label>
+      <label class="btn">
+        Upload Pictures
+        <input type="file" id="file-input" accept="image/*" multiple hidden>
+      </label>
+      <button class="btn" id="finish-btn">Save as PDF</button>
+    </div>
+
+    <p id="status"></p>
+  </section>
+
+  <section id="folders-panel">
+    <h2>Folders <button class="btn small" id="refresh-btn">Refresh</button>
+      <button class="btn small" id="download-all-btn">Download All</button>
+    </h2>
+    <div id="folders-list"></div>
+  </section>
+</main>
+
+<script>
+  const API = "/api";
+  let sessionId = null;
+
+  const tray = document.getElementById("tray");
+  const pageCount = document.getElementById("page-count");
+  const statusEl = document.getElementById("status");
+  const fileInput = document.getElementById("file-input");
+  const cameraInput = document.getElementById("camera-input");
+  const finishBtn = document.getElementById("finish-btn");
+
+  // -----------------------------------------------------------------
+  // Session lifecycle: one session = one document's worth of pages
+  // -----------------------------------------------------------------
+  async function ensureSession() {
+    if (sessionId) return sessionId;
+    const res = await fetch(`${API}/session/start`, { method: "POST" });
+    const data = await res.json();
+    sessionId = data.session_id;
+    return sessionId;
+  }
+
+  function addThumb(url) {
+    const img = document.createElement("img");
+    img.src = url;
+    tray.appendChild(img);
+  }
+
+  function refreshPageCount() {
+    pageCount.textContent = `(${tray.children.length} pages)`;
+  }
+
+  // -----------------------------------------------------------------
+  // Adding pages — either from "Take Photo" (input with capture=
+  // "environment", which triggers the phone's native camera app
+  // directly, single tap, no custom camera stream code needed) or
+  // "Upload Pictures" (plain file picker, any common image format —
+  // jpg, png, webp, etc.). Both feed into the same batch.
+  // -----------------------------------------------------------------
+  async function addFiles(files) {
+    if (!files.length) return;
+
+    await ensureSession();
+    statusEl.textContent = "Uploading pages...";
+
+    let failed = 0;
+    for (const file of files) {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch(`${API}/session/${sessionId}/add`, { method: "POST", body: form });
+
+      if (res.ok) {
+        addThumb(URL.createObjectURL(file));
+      } else {
+        failed++;
+        const data = await res.json().catch(() => ({}));
+        console.error("Page upload failed:", data.error || res.status);
+      }
+    }
+
+    refreshPageCount();
+    if (failed > 0) {
+      statusEl.textContent =
+        `${failed} page(s) failed to upload (session may have expired — try refreshing the page and starting again).`;
+    } else {
+      statusEl.textContent = "Pages added to current document batch.";
+    }
+  }
+
+  cameraInput.addEventListener("change", async (e) => {
+    await addFiles(e.target.files);
+    cameraInput.value = "";
+  });
+
+  fileInput.addEventListener("change", async (e) => {
+    await addFiles(e.target.files);
+    fileInput.value = "";
+  });
+
+  // -----------------------------------------------------------------
+  // Finish batch -> digitize + group as ONE document
+  // -----------------------------------------------------------------
+  finishBtn.addEventListener("click", async () => {
+    if (!sessionId || tray.children.length === 0) {
+      statusEl.textContent = "Add at least one page first.";
+      return;
+    }
+
+    // Confirm the server still actually has this session (catches the
+    // server having restarted mid-batch, e.g. Flask's debug-mode auto-
+    // reloader, which wipes the in-memory session list) before trying
+    // to finish — gives a clear message instead of a confusing error.
+    const checkRes = await fetch(`${API}/session/${sessionId}/pages`);
+    if (!checkRes.ok) {
+      statusEl.textContent = "Your session expired (the server may have restarted) — please add your pages again.";
+      sessionId = null;
+      tray.innerHTML = "";
+      refreshPageCount();
+      return;
+    }
+
+    statusEl.textContent = "Digitizing and grouping... this can take a moment.";
+    finishBtn.disabled = true;
+
+    const res = await fetch(`${API}/session/${sessionId}/finish`, { method: "POST" });
+    const data = await res.json();
+
+    if (data.error) {
+      statusEl.textContent = `Error: ${data.error}`;
+    } else {
+      statusEl.textContent =
+        `Saved as ${data.doc_id} (${data.num_pages} pages) into folder "${data.folder}" ` +
+        `(similarity ${data.similarity}${data.accuracy != null ? `, accuracy ${data.accuracy}%` : ""}).`;
+    }
+
+    // reset for next document
+    sessionId = null;
+    tray.innerHTML = "";
+    refreshPageCount();
+    finishBtn.disabled = false;
+
+    loadFolders();
+  });
+
+  // -----------------------------------------------------------------
+  // Folder browser
+  // -----------------------------------------------------------------
+  async function loadFolders() {
+    const res = await fetch(`${API}/folders`);
+    const folders = await res.json();
+    const container = document.getElementById("folders-list");
+    container.innerHTML = "";
+
+    const names = Object.keys(folders);
+    if (names.length === 0) {
+      container.innerHTML = "<p style='color:#6b7280;font-size:13px;'>No documents yet.</p>";
+      return;
+    }
+
+    for (const name of names) {
+      const card = document.createElement("div");
+      card.className = "folder-card";
+
+      const docIds = folders[name];
+      card.innerHTML = `
+        <h3>${name} (${docIds.length})
+          <a href="${API}/folders/${name}/download">Download folder</a>
+        </h3>
+        <ul>
+          ${docIds.map(docId => `
+            <li>
+              <span>${docId}</span>
+              <span>
+                <a href="${API}/document/${name}/${docId}/pdf">PDF</a>
+                <a href="${API}/document/${name}/${docId}/txt">TXT</a>
+              </span>
+            </li>`).join("")}
+        </ul>
+      `;
+      container.appendChild(card);
+    }
+  }
+
+  document.getElementById("refresh-btn").addEventListener("click", loadFolders);
+  document.getElementById("download-all-btn").addEventListener("click", () => {
+    window.location.href = `${API}/download/all`;
+  });
+
+  loadFolders();
+</script>
+</body>
+</html>

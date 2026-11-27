@@ -1,0 +1,30 @@
+# --- runs the live Flask app (app/app.py) ---
+flask==3.0.3
+flask-cors==4.0.1
+opencv-python-headless==4.10.0.84
+numpy==1.26.4
+Pillow==10.4.0
+reportlab==4.2.5
+groq==0.11.0
+httpx==0.27.2
+python-dotenv==1.0.1
+scikit-learn==1.5.1
+sentence-transformers==3.0.1
+Werkzeug==3.0.3
+
+# --- only needed to run notebooks/01_digitization.ipynb (visual tuning, not the live app) ---
+matplotlib==3.9.0
+
+# OCR uses Qwen 3.8 27B via Groq's API -- requires an API key, not a local
+# model. Groq deprecated both Llama 4 models in 2026, so this uses their
+# current production vision model instead (not qwen3.6-27b, which Groq
+# flags as "preview" and can pull without notice).
+#
+# Get a key at console.groq.com, then create a .env file in the project
+# root (next to this file) containing:
+#   GROQ_API_KEY=your-key-here
+# app.py and notebooks/01_digitization.ipynb both load it automatically.
+#
+# httpx is pinned to 0.27.2 because groq==0.11.0's HTTP client breaks on
+# httpx>=0.28 (a "proxies" kwarg the newer httpx removed) -- a known,
+# widely-reported issue across several SDKs from that era, not a bug here.
